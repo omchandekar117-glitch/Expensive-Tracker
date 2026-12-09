@@ -545,8 +545,8 @@ function App() {
           </div>
           {!supabase && <div role="alert" className="backend-notice">
             {import.meta.env.DEV
-              ? 'Secure sign-in needs Supabase. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.local, run supabase/schema.sql in the Supabase SQL Editor, then restart the dev server.'
-              : 'Secure sign-in is not configured for this deployment. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel Project Settings → Environment Variables, run supabase/schema.sql in the Supabase SQL Editor, then redeploy.'}
+              ? 'Secure sign-in needs Supabase. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.local (VITE_SUPABASE_ANON_KEY is also supported), run supabase/schema.sql in the Supabase SQL Editor, then restart the dev server.'
+              : 'Secure sign-in is not configured for this deployment. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in Vercel Project Settings → Environment Variables (VITE_SUPABASE_ANON_KEY is also supported), run supabase/schema.sql in the Supabase SQL Editor, then redeploy.'}
           </div>}
           <form onSubmit={signIn} className="login-form">
             <label>Email address<input type="email" autoComplete="email" value={loginEmail} onChange={(event) => { setLoginEmail(event.target.value); setLoginError('') }} placeholder="you@example.com" required disabled={!supabase || loginBusy} /></label>

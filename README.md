@@ -10,7 +10,7 @@ React, TypeScript, Vite, Tailwind CSS, Lucide, Recharts, Supabase Auth, and Supa
 
 1. Create a Supabase project.
 2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor. It creates the tables and row-level security policies that restrict each account to its own data.
-3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from the Supabase project settings.
+3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the Supabase project settings. `VITE_SUPABASE_ANON_KEY` remains supported for existing setups.
 4. Install dependencies and start the app:
 
    ```bash
@@ -26,7 +26,7 @@ If Supabase is not configured, the login form stays disabled and offers a local 
 
 1. Push this project to a Git provider and import it into Vercel.
 2. Use `npm run build` as the build command and `dist` as the output directory.
-3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as Vercel environment variables for the deployments you use.
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as Vercel environment variables for the deployments you use. Existing deployments may use `VITE_SUPABASE_ANON_KEY` instead.
 4. In Supabase Auth settings, set the production Site URL and add the Vercel production URL to the allowed redirect URLs.
 5. Redeploy after setting environment variables.
 
