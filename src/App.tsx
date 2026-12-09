@@ -269,9 +269,8 @@ function App() {
   const now = new Date()
   const remainingDays = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1
   const dailyAllowance = Math.max(remaining, 0) / remainingDays
-  const greetingHour = now.getHours()
-  const greeting = greetingHour < 12 ? 'Good morning' : greetingHour < 17 ? 'Good afternoon' : 'Good evening'
-  const firstName = account?.name.split(/\s+/)[0] || 'friend'
+  const budgetUsedPercent = budget > 0 ? Math.round(totalSpent / budget * 100) : 0
+  const currentMonthLabel = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(now)
   const displayAccount = account ?? { name: 'Local workspace', email: 'Saved in this browser' }
 
   const categoryData = useMemo(() => categories.map((category) => ({
@@ -515,11 +514,13 @@ function App() {
             <Wallet size={18} /><span>Budgets</span>
           </button>
         </nav>
-        <div className="mt-auto rounded-2xl border border-violet-300/10 bg-gradient-to-br from-violet-500/10 to-cyan-400/5 p-4">
-          <span className="mb-3 grid h-8 w-8 place-items-center rounded-lg bg-violet-400/10 text-violet-300"><Lightbulb size={16} /></span>
-          <p className="mb-1 text-xs font-medium">A little perspective</p>
-          <p className="mb-0 text-[11px] leading-relaxed text-[var(--muted)]">You’re building a clearer picture, one day at a time.</p>
-          <span className="mt-4 flex items-center gap-1.5 text-[10px] font-medium text-violet-300"><Sparkles size={12} /> Keep showing up</span>
+        <div className="sidebar-plan mt-auto">
+          <div className="sidebar-plan__heading"><span>Monthly limit</span><span>{currentMonthLabel}</span></div>
+          <strong>{inr(budget)}</strong>
+          <div className="sidebar-plan__track" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(budgetUsedPercent, 100)}>
+            <span style={{ width: `${Math.min(budgetUsedPercent, 100)}%` }} />
+          </div>
+          <p>{remaining < 0 ? `${inr(Math.abs(remaining))} over limit` : `${inr(remaining)} still available`}</p>
         </div>
         <button className="sidebar-link mt-5 flex h-10 items-center gap-3 rounded-lg px-3 text-left text-xs" onClick={() => notify('Help center coming soon.')}>
           <CircleHelp size={17} />Need a hand?
@@ -565,15 +566,22 @@ function App() {
         {localMode && <div role={authError ? 'alert' : 'status'} className="mx-auto mt-4 max-w-[1410px] rounded-xl border border-amber-300/20 bg-amber-200/5 px-4 py-3 text-xs text-amber-100 max-md:mx-5 max-sm:mx-4">{authError ? `Firebase anonymous sign-in failed: ${authError}. Your changes are saved only in this browser.` : 'Firebase is not configured. Your changes are saved only in this browser until Firebase is set up.'}</div>}
         {accountDataError && <div role="alert" className="mx-auto mt-4 flex max-w-[1410px] items-center justify-between gap-4 rounded-xl border border-rose-300/20 bg-rose-200/5 px-4 py-3 text-xs text-rose-100 max-md:mx-5 max-sm:mx-4"><span>Couldn’t load your saved data: {accountDataError}</span><button type="button" onClick={() => setAccountDataReload((value) => value + 1)} className="shrink-0 underline">Try again</button></div>}
         <div className="mx-auto max-w-[1480px] px-9 pb-10 pt-8 max-md:px-5 max-sm:px-4">
-          <section className="welcome-hero mb-7 flex items-end justify-between gap-5 max-sm:mb-5 max-sm:block">
-            <div className="relative z-10">
-              <p className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.17em] text-violet-200"><Sparkles size={13} /> Your personal money space</p>
-              <h1 className="mb-2 text-[26px] font-semibold tracking-[-.04em] max-sm:text-[23px]">{greeting}, {firstName}<span className="text-violet-300">!</span></h1>
-              <p className="mb-0 max-w-[560px] text-xs leading-relaxed text-[var(--muted)]">Welcome in. May this month bring more little wins and fewer money surprises. Your wallet says hi—and promises not to judge.</p>
+          <section className="welcome-hero mb-7 max-sm:mb-5">
+            <div className="welcome-copy">
+              <p className="welcome-kicker">{currentMonthLabel}<span>Month to date</span></p>
+              <h1>{currentMonthTransactions.length ? 'Your month so far' : 'Start with your first expense'}</h1>
+              <p className="welcome-description">{currentMonthTransactions.length
+                ? `You’ve logged ${currentMonthTransactions.length} ${currentMonthTransactions.length === 1 ? 'expense' : 'expenses'} this month.`
+                : 'No expenses recorded yet. Add a purchase or bill when you’re ready.'}</p>
+              <button onClick={() => setModalOpen(true)} className="welcome-action"><Plus size={16} /> Add expense</button>
             </div>
-            <div className="relative z-10 flex shrink-0 flex-col items-end gap-3 max-sm:mt-4 max-sm:flex-row max-sm:items-center max-sm:justify-between">
-              <span className="welcome-badge"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300" /> Little wins add up</span>
-              <button onClick={() => setModalOpen(true)} className="flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-violet-400 to-violet-300 px-4 text-xs font-semibold text-slate-950 shadow-lg shadow-violet-500/15 transition hover:-translate-y-0.5 hover:shadow-violet-500/25"><Plus size={16} /> Add expense</button>
+            <div className="welcome-budget">
+              <div className="welcome-budget-heading"><span>Budget used</span><strong>{budgetUsedPercent}%</strong></div>
+              <div className="welcome-budget-track" role="progressbar" aria-label="Monthly budget used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(budgetUsedPercent, 100)}>
+                <span style={{ width: `${Math.min(budgetUsedPercent, 100)}%` }} />
+              </div>
+              <div className="welcome-budget-values"><span>{inr(totalSpent)} spent</span><span>{inr(budget)} limit</span></div>
+              <p>{remainingDays} {remainingDays === 1 ? 'day' : 'days'} left this month</p>
             </div>
           </section>
 
@@ -582,31 +590,31 @@ function App() {
               <span className="ml-1 grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-400/10 text-violet-300"><Zap size={19} /></span>
               <div className="min-w-0 flex-1">
                 <label htmlFor="quick-add" className="sr-only">Describe your expense</label>
-                <input id="quick-add" value={quickText} onChange={(event) => { setQuickText(event.target.value); setQuickError('') }} placeholder='Try “Spent 150 on Uber Auto via Cash”' className="h-10 w-full border-0 bg-transparent text-sm outline-none placeholder:text-[var(--muted)]/80" />
+                <input id="quick-add" value={quickText} onChange={(event) => { setQuickText(event.target.value); setQuickError('') }} placeholder='For example, “Lunch ₹280 UPI”' className="h-10 w-full border-0 bg-transparent text-sm outline-none placeholder:text-[var(--muted)]/80" />
               </div>
               <button type="button" onClick={fillQuickAddExample} className="flex items-center gap-1 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[10px] text-[var(--muted)] transition hover:border-violet-300/30 hover:text-[var(--text)]"><Sparkles size={12} /> Try an example</button>
               <button type="submit" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-400 text-slate-950 transition hover:bg-violet-300" aria-label="Add from description"><ArrowRight size={18} /></button>
             </div>
-            {quickError ? <p role="alert" className="mb-0 ml-[54px] mt-1 text-[11px] text-rose-400">{quickError}</p> : <p className="mb-0 ml-[54px] mt-1 text-[10px] text-[var(--muted)]">Try “Spent ₹150 on Uber Auto via UPI”, then tap the arrow. We’ll sort the details.</p>}
+            {quickError ? <p role="alert" className="mb-0 ml-[54px] mt-1 text-[11px] text-rose-400">{quickError}</p> : <p className="mb-0 ml-[54px] mt-1 text-[10px] text-[var(--muted)]">Add an amount, then describe what it was for.</p>}
           </form>
 
           <section aria-label="Monthly budget summary" className="mb-6 grid grid-cols-4 gap-3 max-xl:grid-cols-2 max-sm:gap-2">
-            <SummaryCard label="Monthly budget" amount={inr(budget)} icon={<Wallet size={17} />} accent="violet" footer="Your plan, your pace" action={() => setBudgetModalOpen(true)} />
-            <SummaryCard label="Total spent" amount={inr(totalSpent)} icon={<ArrowUpRight size={17} />} accent="rose" footer={`${currentMonthTransactions.length} little money moments`} />
-            <SummaryCard label="Remaining balance" amount={inr(remaining)} icon={<TrendingDown size={17} />} accent={remaining < 0 ? 'rose' : 'green'} footer={remaining < 0 ? 'A gentle nudge to check in' : 'Room for what matters'} />
-            <SummaryCard label="Daily safe-to-spend" amount={inr(dailyAllowance)} icon={<CalendarDays size={17} />} accent="cyan" footer={`For the next ${remainingDays} ${remainingDays === 1 ? 'day' : 'days'}`} suffix="/ day" />
+            <SummaryCard label="Monthly budget" amount={inr(budget)} icon={<Wallet size={17} />} accent="violet" footer={remaining < 0 ? `${inr(Math.abs(remaining))} over limit` : `${inr(remaining)} left this month`} progress={Math.min(budgetUsedPercent, 100)} progressText={`${budgetUsedPercent}% used`} action={() => setBudgetModalOpen(true)} />
+            <SummaryCard label="Total spent" amount={inr(totalSpent)} icon={<ArrowUpRight size={17} />} accent="rose" footer={`Across ${currentMonthTransactions.length} ${currentMonthTransactions.length === 1 ? 'expense' : 'expenses'} this month`} />
+            <SummaryCard label="Remaining" amount={inr(remaining)} icon={<TrendingDown size={17} />} accent={remaining < 0 ? 'rose' : 'green'} footer={remaining < 0 ? 'Above your monthly limit' : 'Available after recorded spending'} />
+            <SummaryCard label="Daily allowance" amount={inr(dailyAllowance)} icon={<CalendarDays size={17} />} accent="cyan" footer={`Based on ${remainingDays} ${remainingDays === 1 ? 'day' : 'days'} left`} suffix="/ day" />
           </section>
 
           <section className="mb-6 grid grid-cols-[1.4fr_1fr] gap-3 max-xl:grid-cols-1">
             <article className="glass rounded-2xl p-5 max-sm:p-4">
               <div className="mb-5 flex items-start justify-between gap-3">
-                <div><p className="mb-1 text-[11px] font-medium uppercase tracking-[.15em] text-[var(--muted)]">The month at a glance</p><h2 className="mb-0 text-[17px] font-semibold">Spending breakdown</h2></div>
+                <div><p className="mb-1 text-[11px] font-medium text-[var(--muted)]">{currentMonthLabel}</p><h2 className="mb-0 text-[17px] font-semibold">Spending by category</h2></div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="flex items-center gap-1.5 rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[10px] text-[var(--muted)]"><CalendarDays size={12} /> This month</span>
                   <button type="button" onClick={() => setGraphDetail('category')} aria-label="Open spending breakdown details" className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line)] px-2 text-[10px] text-[var(--muted)] transition hover:text-[var(--text)]"><Maximize2 size={13} /><span>Explore</span></button>
                 </div>
               </div>
-              <div className="flex items-center gap-2 border-b border-[var(--line)] pb-4 text-[10px] text-[var(--muted)]"><span className="mr-2 uppercase tracking-wider">Categories</span>{categoryData.slice(0, 4).map((item) => <span className="flex items-center gap-1.5" key={item.name}><i className="h-1.5 w-1.5 rounded-full" style={{ background: item.color }} />{item.name}</span>)}</div>
+              <div className="flex items-center gap-2 border-b border-[var(--line)] pb-4 text-[10px] text-[var(--muted)]"><span className="mr-2">Top categories</span>{categoryData.slice(0, 4).map((item) => <span className="flex items-center gap-1.5" key={item.name}><i className="h-1.5 w-1.5 rounded-full" style={{ background: item.color }} />{item.name}</span>)}</div>
               <div className="grid min-h-[225px] grid-cols-[minmax(150px,.8fr)_1.2fr] items-center gap-4 max-sm:grid-cols-1">
                 <div role="button" tabIndex={0} aria-label="Click to explore the spending breakdown" onClick={() => setGraphDetail('category')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setGraphDetail('category') } }} className="relative h-[220px] min-w-0 cursor-pointer rounded-xl transition hover:bg-[var(--surface-soft)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300">
                   <ResponsiveContainer width="100%" height="100%">
@@ -623,18 +631,18 @@ function App() {
               </p>
             </article>
             <article className="glass rounded-2xl p-5 max-sm:p-4">
-              <div className="mb-5 flex items-start justify-between"><div><p className="mb-1 text-[11px] font-medium uppercase tracking-[.15em] text-[var(--muted)]">One day at a time</p><h2 className="mb-0 text-[17px] font-semibold">Last 7 days</h2></div><button type="button" onClick={() => setGraphDetail('weekly')} aria-label="Open last 7 days chart details" className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line)] px-2 text-[10px] text-[var(--muted)] transition hover:text-[var(--text)]"><Maximize2 size={13} /><span>Explore</span></button></div>
+              <div className="mb-5 flex items-start justify-between"><div><p className="mb-1 text-[11px] font-medium text-[var(--muted)]">Daily totals</p><h2 className="mb-0 text-[17px] font-semibold">Last 7 days</h2></div><button type="button" onClick={() => setGraphDetail('weekly')} aria-label="Open last 7 days chart details" className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--line)] px-2 text-[10px] text-[var(--muted)] transition hover:text-[var(--text)]"><Maximize2 size={13} /><span>Explore</span></button></div>
               <div role="button" tabIndex={0} aria-label="Click to explore the last 7 days chart" onClick={() => setGraphDetail('weekly')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setGraphDetail('weekly') } }} className="h-[225px] w-full cursor-pointer rounded-xl transition hover:bg-[var(--surface-soft)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={weekData} margin={{ top: 8, right: 2, left: -20, bottom: 0 }}><CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="3 5" /><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 10 }} dy={10} /><YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 9 }} tickFormatter={(value: number) => value >= 1000 ? `₹${Math.round(value / 1000)}k` : `₹${value}`} /><Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(114,214,189,.09)' }} /><Bar dataKey="spent" name="Spent" fill="var(--purple)" radius={[6, 6, 2, 2]} maxBarSize={28} /></BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="mt-3 flex items-center gap-2 border-t border-[var(--line)] pt-3 text-[10px] text-[var(--muted)]"><span className="grid h-6 w-6 place-items-center rounded-md bg-violet-400/10 text-violet-300"><ArrowDownLeft size={13} /></span>Tap the chart for a closer look—taller bars mean more spent.</div>
+              <div className="mt-3 flex items-center gap-2 border-t border-[var(--line)] pt-3 text-[10px] text-[var(--muted)]"><span className="grid h-6 w-6 place-items-center rounded-md bg-violet-400/10 text-violet-300"><ArrowDownLeft size={13} /></span>Choose a day to see its total.</div>
             </article>
           </section>
 
           <section id="budgets" className="glass mb-6 rounded-2xl p-5 max-sm:p-4">
-            <div className="mb-5 flex items-center justify-between gap-3"><div><p className="mb-1 text-[10px] font-medium uppercase tracking-[.15em] text-[var(--muted)]">A little structure</p><h2 className="mb-0 text-[15px] font-semibold">Category budgets</h2></div><button onClick={() => setBudgetModalOpen(true)} className="flex items-center gap-1.5 text-[10px] text-violet-300 hover:text-violet-200"><Settings2 size={13} /> Adjust budget</button></div>
+            <div className="mb-5 flex items-center justify-between gap-3"><div><p className="mb-1 text-[10px] font-medium text-[var(--muted)]">Monthly limits</p><h2 className="mb-0 text-[15px] font-semibold">Category budgets</h2></div><button onClick={() => setBudgetModalOpen(true)} className="flex items-center gap-1.5 text-[10px] text-violet-300 hover:text-violet-200"><Settings2 size={13} /> Adjust budget</button></div>
             <div className="grid grid-cols-5 gap-5 max-lg:grid-cols-3 max-sm:grid-cols-2">
               {categoryBudgets.slice(0, 5).map(({ category, spent, limit, color }) => {
                 const percent = Math.round(spent / limit * 100)
@@ -644,7 +652,7 @@ function App() {
                   <span className="mb-3 flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-lg" style={{ backgroundColor: `${color}15`, color }}><Icon size={15} /></span><span className="text-[11px] font-medium">{category}</span></span>
                   <span className="mb-2 flex items-center justify-between text-[10px]"><span className="font-medium">{inr(spent)}</span><span className="text-[var(--muted)]">{inr(limit)}</span></span>
                   <span className="block h-1.5 overflow-hidden rounded-full bg-white/5"><span className="block h-full rounded-full transition-all" style={{ width: `${Math.min(percent, 100)}%`, backgroundColor: progressColor }} /></span>
-                  <span className="mb-0 mt-2 block text-[9px]" style={{ color: percent >= 100 ? 'var(--red)' : percent >= 80 ? 'var(--amber)' : 'var(--muted)' }}>{percent >= 100 ? 'Over budget — take a breath' : percent >= 80 ? `${percent}% used · getting close` : `${percent}% of your monthly limit`}</span>
+                  <span className="mb-0 mt-2 block text-[9px]" style={{ color: percent >= 100 ? 'var(--red)' : percent >= 80 ? 'var(--amber)' : 'var(--muted)' }}>{percent >= 100 ? `${inr(spent - limit)} over limit` : percent >= 80 ? `${percent}% used · close to limit` : `${inr(limit - spent)} available`}</span>
                 </button>
               })}
             </div>
@@ -652,7 +660,7 @@ function App() {
 
           <section id="transactions" className="glass scroll-mt-5 rounded-2xl">
             <div className="flex items-center justify-between gap-4 border-b border-[var(--line)] p-5 max-sm:flex-wrap max-sm:p-4">
-              <div><p className="mb-1 text-[10px] font-medium uppercase tracking-[.15em] text-[var(--muted)]">Your money, accounted for</p><h2 className="mb-0 text-[15px] font-semibold">Recent transactions <span className="ml-1 text-[10px] font-normal text-[var(--muted)]">({filteredTransactions.length})</span></h2></div>
+              <div><p className="mb-1 text-[10px] font-medium text-[var(--muted)]">Your activity</p><h2 className="mb-0 text-[15px] font-semibold">Transactions <span className="ml-1 text-[10px] font-normal text-[var(--muted)]">({filteredTransactions.length})</span></h2></div>
               <button onClick={downloadCsv} className="flex h-9 items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface-soft)] px-3 text-[10px] font-medium text-[var(--muted)] transition hover:text-[var(--text)]"><Download size={14} /> Download CSV</button>
             </div>
             <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] px-5 py-3 max-sm:px-4">
@@ -678,9 +686,9 @@ function App() {
                   })}
                 </tbody>
               </table>
-              {filteredTransactions.length === 0 && <div className="grid min-h-40 place-content-center justify-items-center gap-2 text-center"><span className="grid h-10 w-10 place-items-center rounded-xl bg-violet-400/10 text-violet-300"><Search size={17} /></span><strong className="text-xs">No expenses found</strong><span className="text-[10px] text-[var(--muted)]">Try changing your search or filters.</span><button onClick={() => { setSearch(''); setCategoryFilter('All categories'); setMethodFilter('All methods') }} className="mt-1 text-[10px] text-violet-300">Clear filters</button></div>}
+              {filteredTransactions.length === 0 && <div className="grid min-h-40 place-content-center justify-items-center gap-2 text-center"><span className="grid h-10 w-10 place-items-center rounded-xl bg-violet-400/10 text-violet-300"><Search size={17} /></span><strong className="text-xs">{transactions.length ? 'No matching expenses' : 'No expenses yet'}</strong><span className="text-[10px] text-[var(--muted)]">{transactions.length ? 'Try another search or clear the filters.' : 'Add your first one and it will appear here.'}</span>{transactions.length > 0 && <button onClick={() => { setSearch(''); setCategoryFilter('All categories'); setMethodFilter('All methods') }} className="mt-1 text-[10px] text-violet-300">Clear filters</button>}</div>}
             </div>
-            <div className="flex items-center justify-between border-t border-[var(--line)] px-5 py-3 text-[9px] text-[var(--muted)]"><span>Just your expenses, never a judgment.</span><span>{filteredTransactions.length} {filteredTransactions.length === 1 ? 'entry' : 'entries'}</span></div>
+            <div className="flex items-center justify-between border-t border-[var(--line)] px-5 py-3 text-[9px] text-[var(--muted)]"><span>Showing {filteredTransactions.length} of {transactions.length} expenses</span><span>{filteredTransactions.length} {filteredTransactions.length === 1 ? 'entry' : 'entries'}</span></div>
           </section>
           <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" />{localMode ? 'Saved in this browser · not synced' : 'Anonymous Firebase account · this device only'}</span></footer>
         </div>
@@ -695,25 +703,34 @@ function App() {
   )
 }
 
-function SummaryCard({ label, amount, icon, accent, footer, suffix, action }: {
+function SummaryCard({ label, amount, icon, accent, footer, progress, progressText, suffix, action }: {
   label: string
   amount: string
   icon: React.ReactNode
   accent: 'violet' | 'rose' | 'green' | 'cyan'
   footer: string
+  progress?: number
+  progressText?: string
   suffix?: string
   action?: () => void
 }) {
-  const accentClasses = {
-    violet: 'bg-violet-400/10 text-violet-300',
-    rose: 'bg-rose-400/10 text-rose-300',
-    green: 'bg-emerald-400/10 text-emerald-300',
-    cyan: 'bg-cyan-300/10 text-cyan-300',
-  }
-  return <article className="glass group relative overflow-hidden rounded-2xl p-4 transition hover:-translate-y-0.5 hover:border-violet-300/20">
-    <div className="mb-4 flex items-center justify-between gap-2"><span className="text-[10px] font-medium text-[var(--muted)]">{label}</span><span className={`grid h-8 w-8 place-items-center rounded-lg ${accentClasses[accent]}`}>{icon}</span></div>
-    <div className="mb-2 flex items-baseline gap-1"><strong className="truncate text-[23px] font-semibold tracking-[-.04em] max-sm:text-[19px]">{amount}</strong>{suffix && <span className="text-[10px] text-[var(--muted)]">{suffix}</span>}</div>
-    <div className="flex items-center justify-between gap-2"><span className="truncate text-[9px] text-[var(--muted)]">{footer}</span>{action && <button onClick={action} aria-label="Edit monthly budget" className="text-[var(--muted)] opacity-0 transition hover:text-violet-300 group-hover:opacity-100 focus:opacity-100"><Settings2 size={13} /></button>}</div>
+  return <article className={`summary-card summary-card--${accent}`}>
+    <div className="summary-card__top">
+      <span className="summary-card__label">{label}</span>
+      <span className="summary-card__icon">{icon}</span>
+    </div>
+    <div className="summary-card__value-row">
+      <strong className="summary-card__value">{amount}</strong>
+      {suffix && <span className="summary-card__suffix">{suffix}</span>}
+    </div>
+    {progress !== undefined && <div className="summary-card__track" role="progressbar" aria-label={progressText ?? label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+      <span style={{ width: `${Math.min(Math.max(progress, 0), 100)}%` }} />
+    </div>}
+    <div className="summary-card__footer">
+      <span>{footer}</span>
+      {progressText && <span className="summary-card__progress-text">{progressText}</span>}
+      {action && <button type="button" onClick={action} aria-label="Edit monthly budget" title="Edit monthly budget"><Settings2 size={14} /></button>}
+    </div>
   </article>
 }
 
