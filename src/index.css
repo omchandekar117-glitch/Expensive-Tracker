@@ -117,8 +117,11 @@ button, a, [role="button"] { touch-action: manipulation; -webkit-tap-highlight-c
 .welcome-kicker span { padding-left: 12px; border-left: 1px solid var(--line); }
 .welcome-copy h1 { margin: 0 0 9px; color: var(--text); font-size: clamp(25px, 2.2vw, 31px); font-weight: 650; letter-spacing: -.045em; line-height: 1.15; }
 .welcome-description { max-width: 520px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.welcome-action { display: inline-flex; height: 38px; align-items: center; gap: 7px; margin-top: 18px; padding: 0 13px; border: 1px solid var(--purple); border-radius: 8px; color: var(--bg) !important; background: var(--purple); font-size: 11px; font-weight: 650; transition: background .16s ease, transform .16s ease; }
+.welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 18px; }
+.welcome-action { display: inline-flex; height: 38px; align-items: center; gap: 7px; padding: 0 13px; border: 1px solid var(--purple); border-radius: 8px; color: var(--bg) !important; background: var(--purple); font-size: 11px; font-weight: 650; transition: background .16s ease, transform .16s ease; }
 .welcome-action:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--purple) 86%, white); }
+.welcome-demo-link { color: var(--muted); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.welcome-demo-link:hover { color: var(--text); }
 .welcome-budget { display: flex; min-width: 0; flex-direction: column; justify-content: center; padding: 8px 0 8px 22px; border-left: 1px solid var(--line); }
 .welcome-budget-heading, .welcome-budget-values { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .welcome-budget-heading { color: var(--muted); font-size: 11px; }
@@ -208,6 +211,6 @@ button, a, [role="button"] { touch-action: manipulation; -webkit-tap-highlight-c
 }
 @media (max-width: 639px) {
   .welcome-hero { grid-template-columns: 1fr; gap: 18px; padding: 4px 0; }
-  .welcome-action { margin-top: 16px; }
+  .welcome-actions { margin-top: 16px; }
   .welcome-budget { padding: 15px 0 0; border-top: 1px solid var(--line); border-left: 0; }
 }

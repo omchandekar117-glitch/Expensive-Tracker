@@ -57,6 +57,28 @@ const prettyDate = (value: string) => new Intl.DateTimeFormat('en-IN', {
   day: 'numeric', month: 'short',
 }).format(new Date(`${value}T12:00:00`))
 
+function createDemoTransactions(): Transaction[] {
+  const dateInCurrentMonth = (daysAgo: number) => {
+    const date = new Date()
+    date.setDate(Math.max(1, date.getDate() - daysAgo))
+    return isoDate(date)
+  }
+  return [
+    { id: 'demo-coffee', title: 'Coffee and breakfast', amount: 380, category: 'Food', paymentMethod: 'UPI', date: dateInCurrentMonth(0) },
+    { id: 'demo-groceries', title: 'Weekly groceries', amount: 2450, category: 'Food', paymentMethod: 'UPI', date: dateInCurrentMonth(1) },
+    { id: 'demo-metro', title: 'Metro card top-up', amount: 420, category: 'Transport', paymentMethod: 'Card', date: dateInCurrentMonth(2) },
+    { id: 'demo-electricity', title: 'Electricity bill', amount: 1850, category: 'Bills', paymentMethod: 'UPI', date: dateInCurrentMonth(3) },
+    { id: 'demo-pharmacy', title: 'Pharmacy', amount: 690, category: 'Health', paymentMethod: 'UPI', date: dateInCurrentMonth(4) },
+    { id: 'demo-dinner', title: 'Dinner with friends', amount: 1680, category: 'Food', paymentMethod: 'Card', date: dateInCurrentMonth(5) },
+    { id: 'demo-taxi', title: 'Taxi home', amount: 510, category: 'Transport', paymentMethod: 'UPI', date: dateInCurrentMonth(6) },
+    { id: 'demo-supplies', title: 'Household supplies', amount: 2120, category: 'Shopping', paymentMethod: 'Card', date: dateInCurrentMonth(8) },
+    { id: 'demo-streaming', title: 'Streaming subscription', amount: 299, category: 'Entertainment', paymentMethod: 'Card', date: dateInCurrentMonth(10) },
+    { id: 'demo-fuel', title: 'Fuel', amount: 1800, category: 'Transport', paymentMethod: 'Card', date: dateInCurrentMonth(12) },
+    { id: 'demo-internet', title: 'Internet bill', amount: 999, category: 'Bills', paymentMethod: 'UPI', date: dateInCurrentMonth(16) },
+    { id: 'demo-movie', title: 'Movie tickets', amount: 900, category: 'Entertainment', paymentMethod: 'UPI', date: dateInCurrentMonth(21) },
+  ]
+}
+
 function accountFromUser(user: User | null): Account | null {
   if (!user) return null
   const email = user.email ?? ''
@@ -119,10 +141,10 @@ function CustomTooltip({ active, payload, label }: {
 }
 
 function App() {
+  const demoMode = new URLSearchParams(window.location.search).get('demo') === '1'
   const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [introComplete, setIntroComplete] = useState(false)
   const [account, setAccount] = useState<Account | null>(null)
-  const [localMode, setLocalMode] = useState(!auth)
+  const [localMode, setLocalMode] = useState(!auth || demoMode)
   const [authReady, setAuthReady] = useState(false)
   const [authError, setAuthError] = useState('')
   const [accountDataReady, setAccountDataReady] = useState(false)
@@ -166,10 +188,12 @@ function App() {
   })
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setIntroComplete(true), 3000)
-    return () => window.clearTimeout(timer)
-  }, [])
-  useEffect(() => {
+    if (demoMode) {
+      setLocalMode(true)
+      setAuthReady(true)
+      return
+    }
+
     const firebaseAuth = auth
     if (!firebaseAuth) {
       setLocalMode(true)
@@ -212,8 +236,18 @@ function App() {
       active = false
       unsubscribe()
     }
-  }, [])
+  }, [demoMode])
   useEffect(() => {
+    if (demoMode) {
+      setAccountDataReady(false)
+      setAccountDataError('')
+      setTransactions(createDemoTransactions())
+      setBudget(60000)
+      setCategoryBudgetLimits(createDefaultCategoryBudgets())
+      setAccountDataReady(true)
+      return
+    }
+
     if (localMode) {
       setAccountDataReady(false)
       setAccountDataError('')
@@ -255,7 +289,7 @@ function App() {
       setAccountDataReady(true)
     })
     return () => { active = false }
-  }, [account?.id, accountDataReload, localMode])
+  }, [account?.id, accountDataReload, demoMode, localMode])
 
   const currentMonthTransactions = useMemo(() => {
     const now = new Date()
@@ -271,7 +305,9 @@ function App() {
   const dailyAllowance = Math.max(remaining, 0) / remainingDays
   const budgetUsedPercent = budget > 0 ? Math.round(totalSpent / budget * 100) : 0
   const currentMonthLabel = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(now)
-  const displayAccount = account ?? { name: 'Local workspace', email: 'Saved in this browser' }
+  const displayAccount = demoMode
+    ? { name: 'Demo workspace', email: 'Sample data · resets on refresh' }
+    : account ?? { name: 'Local workspace', email: 'Saved in this browser' }
 
   const categoryData = useMemo(() => categories.map((category) => ({
     name: category,
@@ -307,6 +343,14 @@ function App() {
   }
   const addTransaction = async (values: Omit<Transaction, 'id'>) => {
     const transaction = { ...values, id: crypto.randomUUID() }
+    if (demoMode) {
+      setTransactions((current) => [transaction, ...current])
+      setModalOpen(false)
+      setQuickText('')
+      setQuickError('')
+      notify('Added to the demo. This change is not saved.')
+      return
+    }
     if (localMode) {
       const next = [transaction, ...transactions]
       try {
@@ -356,6 +400,11 @@ function App() {
     document.getElementById('quick-add')?.focus()
   }
   const deleteTransaction = async (id: string) => {
+    if (demoMode) {
+      setTransactions((current) => current.filter((item) => item.id !== id))
+      notify('Removed from the demo. This change is not saved.')
+      return
+    }
     if (localMode) {
       const next = transactions.filter((item) => item.id !== id)
       try {
@@ -399,6 +448,12 @@ function App() {
   }
   const changeBudget = async (value: number) => {
     if (!Number.isFinite(value) || value <= 0) return
+    if (demoMode) {
+      setBudget(value)
+      setBudgetModalOpen(false)
+      notify('Demo budget updated. This change is not saved.')
+      return
+    }
     if (localMode) {
       try {
         const { saveLocalAccountData } = await import('./lib/accountData')
@@ -449,6 +504,12 @@ function App() {
   const changeCategoryBudget = async (category: Category, value: number) => {
     if (!Number.isFinite(value) || value <= 0) return
     const next = { ...categoryBudgetLimits, [category]: value }
+    if (demoMode) {
+      setCategoryBudgetLimits(next)
+      setEditingCategory(null)
+      notify(`${category} demo budget updated. This change is not saved.`)
+      return
+    }
     if (localMode) {
       try {
         const { saveLocalAccountData } = await import('./lib/accountData')
@@ -477,18 +538,6 @@ function App() {
     setCategoryBudgetLimits(next)
     setEditingCategory(null)
     notify(`${category} budget updated.`)
-  }
-
-  if (!introComplete) {
-    return (
-      <main className="intro-screen" aria-label="Expensive Tracker is getting ready">
-        <div className="intro-brand">
-          <img src="/logo.png" alt="Expensive Tracker" />
-          <span>Make every rupee <strong>count.</strong></span>
-          <i className="intro-progress" />
-        </div>
-      </main>
-    )
   }
 
   if (!authReady || !accountDataReady) {
@@ -563,7 +612,9 @@ function App() {
           </div>
         </header>
 
-        {localMode && <div role={authError ? 'alert' : 'status'} className="mx-auto mt-4 max-w-[1410px] rounded-xl border border-amber-300/20 bg-amber-200/5 px-4 py-3 text-xs text-amber-100 max-md:mx-5 max-sm:mx-4">{authError ? `Firebase anonymous sign-in failed: ${authError}. Your changes are saved only in this browser.` : 'Firebase is not configured. Your changes are saved only in this browser until Firebase is set up.'}</div>}
+        {demoMode
+          ? <div role="status" className="mx-auto mt-4 max-w-[1410px] border-l-2 border-violet-300/40 bg-violet-300/5 px-4 py-3 text-xs text-violet-100 max-md:mx-5 max-sm:mx-4">Sample demo · expense and budget changes are temporary and won’t be saved.</div>
+          : localMode && <div role={authError ? 'alert' : 'status'} className="mx-auto mt-4 max-w-[1410px] rounded-xl border border-amber-300/20 bg-amber-200/5 px-4 py-3 text-xs text-amber-100 max-md:mx-5 max-sm:mx-4">{authError ? `Firebase anonymous sign-in failed: ${authError}. Your changes are saved only in this browser.` : 'Firebase is not configured. Your changes are saved only in this browser until Firebase is set up.'}</div>}
         {accountDataError && <div role="alert" className="mx-auto mt-4 flex max-w-[1410px] items-center justify-between gap-4 rounded-xl border border-rose-300/20 bg-rose-200/5 px-4 py-3 text-xs text-rose-100 max-md:mx-5 max-sm:mx-4"><span>Couldn’t load your saved data: {accountDataError}</span><button type="button" onClick={() => setAccountDataReload((value) => value + 1)} className="shrink-0 underline">Try again</button></div>}
         <div className="mx-auto max-w-[1480px] px-9 pb-10 pt-8 max-md:px-5 max-sm:px-4">
           <section className="welcome-hero mb-7 max-sm:mb-5">
@@ -573,7 +624,10 @@ function App() {
               <p className="welcome-description">{currentMonthTransactions.length
                 ? `You’ve logged ${currentMonthTransactions.length} ${currentMonthTransactions.length === 1 ? 'expense' : 'expenses'} this month.`
                 : 'No expenses recorded yet. Add a purchase or bill when you’re ready.'}</p>
-              <button onClick={() => setModalOpen(true)} className="welcome-action"><Plus size={16} /> Add expense</button>
+              <div className="welcome-actions">
+                <button onClick={() => setModalOpen(true)} className="welcome-action"><Plus size={16} /> Add expense</button>
+                <a className="welcome-demo-link" href={demoMode ? '/' : '?demo=1'}>{demoMode ? 'Leave sample demo' : 'View sample dashboard'}</a>
+              </div>
             </div>
             <div className="welcome-budget">
               <div className="welcome-budget-heading"><span>Budget used</span><strong>{budgetUsedPercent}%</strong></div>
@@ -690,7 +744,7 @@ function App() {
             </div>
             <div className="flex items-center justify-between border-t border-[var(--line)] px-5 py-3 text-[9px] text-[var(--muted)]"><span>Showing {filteredTransactions.length} of {transactions.length} expenses</span><span>{filteredTransactions.length} {filteredTransactions.length === 1 ? 'entry' : 'entries'}</span></div>
           </section>
-          <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" />{localMode ? 'Saved in this browser · not synced' : 'Anonymous Firebase account · this device only'}</span></footer>
+          <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" />{demoMode ? 'Sample data · changes aren’t saved' : localMode ? 'Saved in this browser · not synced' : 'Anonymous Firebase account · this device only'}</span></footer>
         </div>
       </main>
 

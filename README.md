@@ -2,6 +2,10 @@
 
 Expensive Tracker is a private expense tracker with account-based sync, monthly budgets, natural-language expense entry, interactive charts, filters, and CSV export.
 
+## Live demo
+
+Open the [sample dashboard](https://expensivetracker.vercel.app/?demo=1) to explore the charts and budgets with example expenses. Demo edits are temporary and are not written to Firebase or browser storage. Use **Leave sample demo** to return to your own workspace.
+
 ## Stack
 
 React, TypeScript, Vite, Tailwind CSS, Lucide, Recharts, Firebase Authentication, and Cloud Firestore.
