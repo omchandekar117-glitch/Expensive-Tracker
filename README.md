@@ -20,6 +20,8 @@ React, TypeScript, Vite, Tailwind CSS, Lucide, Recharts, Supabase Auth, and Supa
 
 The app also supports creating accounts. If Supabase email confirmation is enabled, users must confirm their email before signing in. The first successful sign-in imports that browser's saved expenses and budgets once; server records remain scoped to the signed-in user.
 
+If Supabase is not configured, the login form stays disabled and offers a local demo preview. Demo data and edits are temporary to the open tab and are not saved, synced, or tied to an account.
+
 ## Deploy to Vercel
 
 1. Push this project to a Git provider and import it into Vercel.
