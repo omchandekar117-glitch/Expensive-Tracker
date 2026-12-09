@@ -1,5 +1,7 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Database } from './database.types'
+import {
+  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, setDoc, writeBatch,
+} from 'firebase/firestore'
+import type { Firestore } from 'firebase/firestore'
 
 export type ExpenseCategory = 'Food' | 'Transport' | 'Bills' | 'Shopping' | 'Entertainment' | 'Health' | 'Other'
 export type ExpensePaymentMethod = 'Cash' | 'UPI' | 'Card'
@@ -50,7 +52,7 @@ function readLegacyTransactions(): Array<Omit<Expense, 'id'> & { legacyId: strin
   return parsed.map((item, index) => {
     if (!item || typeof item !== 'object') throw new Error(`Saved browser transaction ${index + 1} is invalid.`)
     const row = item as Record<string, unknown>
-    if (typeof row.id !== 'string' || typeof row.title !== 'string' || !row.title.trim() ||
+    if (typeof row.id !== 'string' || !row.id || typeof row.title !== 'string' || !row.title.trim() ||
       typeof row.amount !== 'number' || !Number.isFinite(row.amount) || row.amount <= 0 ||
       !isCategory(row.category) || !isPaymentMethod(row.paymentMethod) ||
       typeof row.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) {
@@ -94,6 +96,23 @@ function readLegacyCategoryBudgets(): CategoryBudgets {
   return result
 }
 
+export function loadLocalAccountData(): AccountData {
+  return {
+    transactions: readLegacyTransactions().map(({ legacyId, ...transaction }) => ({
+      ...transaction,
+      id: legacyId,
+    })),
+    budget: readLegacyBudget(),
+    categoryBudgets: readLegacyCategoryBudgets(),
+  }
+}
+
+export function saveLocalAccountData(data: AccountData) {
+  localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(data.transactions))
+  localStorage.setItem(BUDGET_KEY, String(data.budget))
+  localStorage.setItem(CATEGORY_BUDGETS_KEY, JSON.stringify(data.categoryBudgets))
+}
+
 function budgetsFromJson(value: unknown, fallback: CategoryBudgets): CategoryBudgets {
   const result = { ...fallback }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
@@ -104,74 +123,127 @@ function budgetsFromJson(value: unknown, fallback: CategoryBudgets): CategoryBud
   return result
 }
 
-export async function loadAccountData(
-  client: SupabaseClient<Database>,
-  userId: string,
-): Promise<AccountData> {
-  const [transactionsResult, budgetResult] = await Promise.all([
-    client.from('transactions').select('*').eq('user_id', userId).order('date', { ascending: false }),
-    client.from('user_budgets').select('*').eq('user_id', userId).maybeSingle(),
+function expenseFromDocument(id: string, value: unknown): Expense {
+  if (!value || typeof value !== 'object') throw new Error(`Saved transaction ${id} is invalid.`)
+  const row = value as Record<string, unknown>
+  if (typeof row.title !== 'string' || !row.title.trim() ||
+    typeof row.amount !== 'number' || !Number.isFinite(row.amount) || row.amount <= 0 ||
+    !isCategory(row.category) || !isPaymentMethod(row.paymentMethod) ||
+    typeof row.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) {
+    throw new Error(`Saved transaction ${id} is invalid.`)
+  }
+  return {
+    id,
+    title: row.title,
+    amount: row.amount,
+    category: row.category,
+    paymentMethod: row.paymentMethod,
+    date: row.date,
+  }
+}
+
+function budgetFromDocument(value: unknown, fallback: number): number {
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error('Saved monthly budget is invalid.')
+  }
+  return value
+}
+
+function transactionCollection(db: Firestore, userId: string) {
+  return collection(db, 'users', userId, 'transactions')
+}
+
+function budgetDocument(db: Firestore, userId: string) {
+  return doc(db, 'users', userId, 'settings', 'budget')
+}
+
+export async function loadAccountData(db: Firestore, userId: string): Promise<AccountData> {
+  const [transactionsSnapshot, budgetSnapshot] = await Promise.all([
+    getDocs(query(transactionCollection(db, userId), orderBy('date', 'desc'))),
+    getDoc(budgetDocument(db, userId)),
   ])
-  if (transactionsResult.error) throw transactionsResult.error
-  if (budgetResult.error) throw budgetResult.error
+  let transactions = transactionsSnapshot.docs.map((snapshot) =>
+    expenseFromDocument(snapshot.id, snapshot.data()))
+  let budgetData: Record<string, unknown> | null = budgetSnapshot.exists()
+    ? budgetSnapshot.data()
+    : null
 
-  let rows = transactionsResult.data
-  let budgetRow = budgetResult.data
-  if (!budgetRow?.legacy_imported_at) {
+  if (!budgetData?.legacyImportedAt) {
     const legacyTransactions = readLegacyTransactions()
-    const monthlyBudget = budgetRow?.monthly_budget ?? readLegacyBudget()
-    const legacyBudget = budgetRow
-      ? budgetsFromJson(budgetRow.category_budgets, { ...defaultCategoryBudgets })
+    const monthlyBudget = budgetFromDocument(
+      budgetData?.monthlyBudget,
+      budgetData?.monthlyBudget == null ? readLegacyBudget() : 60000,
+    )
+    const categoryBudgets = budgetData
+      ? budgetsFromJson(budgetData.categoryBudgets, { ...defaultCategoryBudgets })
       : readLegacyCategoryBudgets()
-    const transactionsToImport = legacyTransactions.map((transaction) => ({
-      id: crypto.randomUUID(),
-      user_id: userId,
-      legacy_id: transaction.legacyId,
-      title: transaction.title,
-      amount: transaction.amount,
-      category: transaction.category,
-      payment_method: transaction.paymentMethod,
-      date: transaction.date,
-    }))
 
-    if (transactionsToImport.length) {
-      const { error } = await client.from('transactions').upsert(transactionsToImport, {
-        onConflict: 'user_id,legacy_id',
-        ignoreDuplicates: true,
+    for (let start = 0; start < legacyTransactions.length; start += 450) {
+      const batch = writeBatch(db)
+      legacyTransactions.slice(start, start + 450).forEach((transaction) => {
+        const id = `legacy_${encodeURIComponent(transaction.legacyId)}`
+        batch.set(doc(transactionCollection(db, userId), id), {
+          title: transaction.title,
+          amount: transaction.amount,
+          category: transaction.category,
+          paymentMethod: transaction.paymentMethod,
+          date: transaction.date,
+        })
       })
-      if (error) throw error
-      const refreshed = await client.from('transactions').select('*')
-        .eq('user_id', userId).order('date', { ascending: false })
-      if (refreshed.error) throw refreshed.error
-      rows = refreshed.data
+      await batch.commit()
     }
 
-    const { error } = await client.from('user_budgets').upsert({
-      user_id: userId,
-      monthly_budget: monthlyBudget,
-      category_budgets: legacyBudget,
-      legacy_imported_at: new Date().toISOString(),
+    const importedAt = new Date().toISOString()
+    await setDoc(budgetDocument(db, userId), {
+      monthlyBudget,
+      categoryBudgets,
+      legacyImportedAt: importedAt,
+      updatedAt: importedAt,
     })
-    if (error) throw error
-    budgetRow = {
-      user_id: userId,
-      monthly_budget: monthlyBudget,
-      category_budgets: legacyBudget,
-      legacy_imported_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }
+    const transactionsById = new Map(transactions.map((transaction) => [transaction.id, transaction]))
+    legacyTransactions.forEach((transaction) => {
+      const imported = {
+        id: `legacy_${encodeURIComponent(transaction.legacyId)}`,
+        title: transaction.title,
+        amount: transaction.amount,
+        category: transaction.category,
+        paymentMethod: transaction.paymentMethod,
+        date: transaction.date,
+      }
+      transactionsById.set(imported.id, imported)
+    })
+    transactions = [...transactionsById.values()].sort((a, b) => b.date.localeCompare(a.date))
+    budgetData = { monthlyBudget, categoryBudgets, legacyImportedAt: importedAt }
   }
 
   return {
-    transactions: rows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      amount: Number(row.amount),
-      category: row.category as ExpenseCategory,
-      paymentMethod: row.payment_method as ExpensePaymentMethod,
-      date: row.date,
-    })),
-    budget: Number(budgetRow?.monthly_budget ?? 60000),
-    categoryBudgets: budgetsFromJson(budgetRow?.category_budgets, { ...defaultCategoryBudgets }),
+    transactions,
+    budget: budgetFromDocument(budgetData?.monthlyBudget, 60000),
+    categoryBudgets: budgetsFromJson(budgetData?.categoryBudgets, { ...defaultCategoryBudgets }),
   }
+}
+
+export async function saveAccountTransaction(db: Firestore, userId: string, transaction: Expense) {
+  const { id, ...data } = transaction
+  await setDoc(doc(transactionCollection(db, userId), id), data)
+}
+
+export async function deleteAccountTransaction(db: Firestore, userId: string, transactionId: string) {
+  await deleteDoc(doc(transactionCollection(db, userId), transactionId))
+}
+
+export async function saveAccountBudget(
+  db: Firestore,
+  userId: string,
+  monthlyBudget: number,
+  categoryBudgets: CategoryBudgets,
+) {
+  const updatedAt = new Date().toISOString()
+  await setDoc(budgetDocument(db, userId), {
+    monthlyBudget,
+    categoryBudgets,
+    legacyImportedAt: updatedAt,
+    updatedAt,
+  }, { merge: true })
 }

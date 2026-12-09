@@ -7,8 +7,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('/node_modules/recharts/')) return 'charts'
-          if (id.includes('/node_modules/victory-vendor/')) return 'chart-vendor'
+          const modulePath = id.replace(/\\/g, '/')
+          if (modulePath.includes('/node_modules/recharts/')) return 'charts'
+          if (modulePath.includes('/node_modules/victory-vendor/')) return 'chart-vendor'
         },
       },
     },

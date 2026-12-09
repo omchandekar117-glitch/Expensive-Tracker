@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function ownsUser(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function validTransaction() {
+      return request.resource.data.keys().hasOnly([
+          'title', 'amount', 'category', 'paymentMethod', 'date'
+        ])
+        && request.resource.data.keys().hasAll([
+          'title', 'amount', 'category', 'paymentMethod', 'date'
+        ])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 200
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.category in [
+          'Food', 'Transport', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Other'
+        ]
+        && request.resource.data.paymentMethod in ['Cash', 'UPI', 'Card']
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function validCategoryBudgets(budgets) {
+      return budgets is map
+        && budgets.keys().hasOnly([
+          'Food', 'Transport', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Other'
+        ])
+        && budgets.keys().hasAll([
+          'Food', 'Transport', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Other'
+        ])
+        && budgets.Food is number && budgets.Food > 0
+        && budgets.Transport is number && budgets.Transport > 0
+        && budgets.Bills is number && budgets.Bills > 0
+        && budgets.Shopping is number && budgets.Shopping > 0
+        && budgets.Entertainment is number && budgets.Entertainment > 0
+        && budgets.Health is number && budgets.Health > 0
+        && budgets.Other is number && budgets.Other > 0;
+    }
+
+    function validBudget() {
+      return request.resource.data.keys().hasOnly([
+          'monthlyBudget', 'categoryBudgets', 'legacyImportedAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'monthlyBudget', 'categoryBudgets', 'legacyImportedAt', 'updatedAt'
+        ])
+        && request.resource.data.monthlyBudget is number
+        && request.resource.data.monthlyBudget > 0
+        && validCategoryBudgets(request.resource.data.categoryBudgets)
+        && request.resource.data.legacyImportedAt is string
+        && request.resource.data.updatedAt is string;
+    }
+
+    match /users/{userId}/transactions/{transactionId} {
+      allow read, delete: if ownsUser(userId);
+      allow create, update: if ownsUser(userId) && validTransaction();
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow read, delete: if ownsUser(userId);
+      allow create, update: if ownsUser(userId)
+        && settingId == 'budget'
+        && validBudget();
+    }
+  }
+}

@@ -11,9 +11,9 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from 'recharts'
-import type { User } from '@supabase/supabase-js'
-import { loadAccountData } from './lib/accountData'
-import { supabase } from './lib/supabase'
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth'
+import type { User } from 'firebase/auth'
+import { auth, getDatabase } from './lib/firebase'
 
 type PaymentMethod = 'Cash' | 'UPI' | 'Card'
 type Category = 'Food' | 'Transport' | 'Bills' | 'Shopping' | 'Entertainment' | 'Health' | 'Other'
@@ -48,21 +48,6 @@ const isoDate = (date: Date) => {
   const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
   return adjusted.toISOString().slice(0, 10)
 }
-function createDemoTransactions(): Transaction[] {
-  const today = new Date()
-  const dateInCurrentMonth = (daysAgo: number) => isoDate(new Date(
-    today.getFullYear(),
-    today.getMonth(),
-    Math.max(1, today.getDate() - daysAgo),
-  ))
-  return [
-    { id: 'demo-coffee', title: 'Coffee with a friend', amount: 420, category: 'Food', paymentMethod: 'UPI', date: dateInCurrentMonth(0) },
-    { id: 'demo-metro', title: 'Metro recharge', amount: 650, category: 'Transport', paymentMethod: 'UPI', date: dateInCurrentMonth(1) },
-    { id: 'demo-groceries', title: 'Weekly groceries', amount: 2380, category: 'Food', paymentMethod: 'Card', date: dateInCurrentMonth(2) },
-    { id: 'demo-streaming', title: 'Streaming subscription', amount: 499, category: 'Entertainment', paymentMethod: 'Card', date: dateInCurrentMonth(4) },
-    { id: 'demo-electricity', title: 'Electricity bill', amount: 1850, category: 'Bills', paymentMethod: 'UPI', date: dateInCurrentMonth(6) },
-  ]
-}
 function createDefaultCategoryBudgets(): Record<Category, number> {
   const budgets = {} as Record<Category, number>
   categories.forEach((category) => { budgets[category] = categoryInfo[category].budget })
@@ -75,12 +60,11 @@ const prettyDate = (value: string) => new Intl.DateTimeFormat('en-IN', {
 function accountFromUser(user: User | null): Account | null {
   if (!user) return null
   const email = user.email ?? ''
-  const metadataName = user.user_metadata.display_name
   const fallbackName = email.split('@')[0].replace(/[._-]+/g, ' ')
-  const name = typeof metadataName === 'string' && metadataName.trim()
-    ? metadataName.trim()
-    : fallbackName.replace(/\b\w/g, (letter) => letter.toUpperCase()) || 'Friend'
-  return { id: user.id, name, email }
+  const name = user.displayName?.trim()
+    ? user.displayName.trim()
+    : fallbackName.replace(/\b\w/g, (letter) => letter.toUpperCase()) || 'Guest'
+  return { id: user.uid, name, email: email || 'Anonymous Firebase account' }
 }
 
 function touchFeedback(event: PointerEvent<HTMLElement>) {
@@ -138,14 +122,9 @@ function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [introComplete, setIntroComplete] = useState(false)
   const [account, setAccount] = useState<Account | null>(null)
-  const [demoMode, setDemoMode] = useState(false)
+  const [localMode, setLocalMode] = useState(!auth)
   const [authReady, setAuthReady] = useState(false)
-  const [authMode, setAuthMode] = useState<'sign-in' | 'sign-up'>('sign-in')
-  const [loginBusy, setLoginBusy] = useState(false)
-  const [loginSuccess, setLoginSuccess] = useState('')
-  const [loginEmail, setLoginEmail] = useState('')
-  const [loginPassword, setLoginPassword] = useState('')
-  const [loginError, setLoginError] = useState('')
+  const [authError, setAuthError] = useState('')
   const [accountDataReady, setAccountDataReady] = useState(false)
   const [accountDataError, setAccountDataError] = useState('')
   const [accountDataReload, setAccountDataReload] = useState(0)
@@ -191,43 +170,79 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [])
   useEffect(() => {
-    if (!supabase) {
+    const firebaseAuth = auth
+    if (!firebaseAuth) {
+      setLocalMode(true)
       setAuthReady(true)
       return
     }
 
     let active = true
-    supabase.auth.getSession().then(({ data, error }) => {
+    let signingIn = false
+    const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
       if (!active) return
-      if (error) setLoginError(`Could not restore your sign-in: ${error.message}`)
-      setAccount(accountFromUser(data.session?.user ?? null))
-      setAuthReady(true)
-    })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!active) return
-      setAccount(accountFromUser(session?.user ?? null))
+      setAccount(accountFromUser(user))
       setAccountMenuOpen(false)
+      if (user) {
+        setLocalMode(false)
+        setAuthError('')
+        setAuthReady(true)
+        return
+      }
+
+      setAuthReady(false)
+      if (signingIn) return
+      signingIn = true
+      signInAnonymously(firebaseAuth).catch((error: unknown) => {
+        if (!active) return
+        console.error('Could not start an anonymous Firebase session.', error)
+        setAuthError(error instanceof Error ? error.message : 'Anonymous sign-in failed.')
+        setLocalMode(true)
+        setAuthReady(true)
+      })
+    }, (error) => {
+      if (!active) return
+      console.error('Could not restore your anonymous Firebase session.', error)
+      setAuthError(error.message)
+      setAccount(null)
+      setLocalMode(true)
+      setAuthReady(true)
     })
     return () => {
       active = false
-      subscription.unsubscribe()
+      unsubscribe()
     }
   }, [])
   useEffect(() => {
-    if (demoMode) {
-      setAccountDataReady(true)
+    if (localMode) {
+      setAccountDataReady(false)
+      setAccountDataError('')
+      import('./lib/accountData').then(({ loadLocalAccountData }) => loadLocalAccountData())
+        .then((data) => {
+          setTransactions(data.transactions)
+          setBudget(data.budget)
+          setCategoryBudgetLimits(data.categoryBudgets)
+          setAccountDataReady(true)
+        }).catch((error: unknown) => {
+          console.error('Could not load browser-saved data.', error)
+          setAccountDataError(error instanceof Error ? error.message : 'Could not load saved data.')
+          setAccountDataReady(true)
+        })
       return
     }
-    if (!account || !supabase) {
-      setAccountDataReady(true)
-      setTransactions([])
+    if (!account) {
+      setAccountDataReady(false)
       return
     }
 
     let active = true
     setAccountDataReady(false)
     setAccountDataError('')
-    loadAccountData(supabase, account.id).then((data) => {
+    getDatabase().then(async (database) => {
+      if (!database) throw new Error('Firebase is not configured.')
+      const { loadAccountData } = await import('./lib/accountData')
+      return loadAccountData(database, account.id)
+    }).then((data) => {
       if (!active) return
       setTransactions(data.transactions)
       setBudget(data.budget)
@@ -240,7 +255,7 @@ function App() {
       setAccountDataReady(true)
     })
     return () => { active = false }
-  }, [account?.id, accountDataReload, demoMode])
+  }, [account?.id, accountDataReload, localMode])
 
   const currentMonthTransactions = useMemo(() => {
     const now = new Date()
@@ -257,7 +272,7 @@ function App() {
   const greetingHour = now.getHours()
   const greeting = greetingHour < 12 ? 'Good morning' : greetingHour < 17 ? 'Good afternoon' : 'Good evening'
   const firstName = account?.name.split(/\s+/)[0] || 'friend'
-  const displayAccount = account ?? { name: 'Local demo', email: 'Not saved or synced' }
+  const displayAccount = account ?? { name: 'Local workspace', email: 'Saved in this browser' }
 
   const categoryData = useMemo(() => categories.map((category) => ({
     name: category,
@@ -291,37 +306,34 @@ function App() {
     setToast(message)
     window.setTimeout(() => setToast(''), 2800)
   }
-  const startDemo = () => {
-    setTransactions(createDemoTransactions())
-    setBudget(60000)
-    setCategoryBudgetLimits(createDefaultCategoryBudgets())
-    setDemoMode(true)
-    setLoginError('')
-    notify('Demo opened. Your changes won’t be saved.')
-  }
   const addTransaction = async (values: Omit<Transaction, 'id'>) => {
     const transaction = { ...values, id: crypto.randomUUID() }
-    if (demoMode) {
-      setTransactions((current) => [transaction, ...current])
+    if (localMode) {
+      const next = [transaction, ...transactions]
+      try {
+        const { saveLocalAccountData } = await import('./lib/accountData')
+        saveLocalAccountData({ transactions: next, budget, categoryBudgets: categoryBudgetLimits })
+      } catch (error) {
+        console.error('Could not save expense in this browser.', error)
+        notify(`Couldn’t save this expense: ${error instanceof Error ? error.message : 'Please try again.'}`)
+        return
+      }
+      setTransactions(next)
       setModalOpen(false)
       setQuickText('')
       setQuickError('')
-      notify('Expense added to this demo.')
+      notify('Expense saved in this browser.')
       return
     }
-    if (!supabase || !account) return
-    const { error } = await supabase.from('transactions').insert({
-      id: transaction.id,
-      user_id: account.id,
-      title: transaction.title,
-      amount: transaction.amount,
-      category: transaction.category,
-      payment_method: transaction.paymentMethod,
-      date: transaction.date,
-    })
-    if (error) {
+    if (!account) return
+    try {
+      const database = await getDatabase()
+      if (!database) throw new Error('Firebase is not configured.')
+      const { saveAccountTransaction } = await import('./lib/accountData')
+      await saveAccountTransaction(database, account.id, transaction)
+    } catch (error) {
       console.error('Could not save transaction.', error)
-      notify(`Couldn’t save this expense: ${error.message}`)
+      notify(`Couldn’t save this expense: ${error instanceof Error ? error.message : 'Please try again.'}`)
       return
     }
     setTransactions((current) => [transaction, ...current])
@@ -345,16 +357,29 @@ function App() {
     document.getElementById('quick-add')?.focus()
   }
   const deleteTransaction = async (id: string) => {
-    if (demoMode) {
-      setTransactions((current) => current.filter((item) => item.id !== id))
-      notify('Expense removed from this demo.')
+    if (localMode) {
+      const next = transactions.filter((item) => item.id !== id)
+      try {
+        const { saveLocalAccountData } = await import('./lib/accountData')
+        saveLocalAccountData({ transactions: next, budget, categoryBudgets: categoryBudgetLimits })
+      } catch (error) {
+        console.error('Could not remove expense from this browser.', error)
+        notify(`Couldn’t remove this expense: ${error instanceof Error ? error.message : 'Please try again.'}`)
+        return
+      }
+      setTransactions(next)
+      notify('Expense removed.')
       return
     }
-    if (!supabase || !account) return
-    const { error } = await supabase.from('transactions').delete().eq('id', id).eq('user_id', account.id)
-    if (error) {
+    if (!account) return
+    try {
+      const database = await getDatabase()
+      if (!database) throw new Error('Firebase is not configured.')
+      const { deleteAccountTransaction } = await import('./lib/accountData')
+      await deleteAccountTransaction(database, account.id, id)
+    } catch (error) {
       console.error('Could not delete transaction.', error)
-      notify(`Couldn’t remove this expense: ${error.message}`)
+      notify(`Couldn’t remove this expense: ${error instanceof Error ? error.message : 'Please try again.'}`)
       return
     }
     setTransactions((current) => current.filter((item) => item.id !== id))
@@ -375,23 +400,29 @@ function App() {
   }
   const changeBudget = async (value: number) => {
     if (!Number.isFinite(value) || value <= 0) return
-    if (demoMode) {
+    if (localMode) {
+      try {
+        const { saveLocalAccountData } = await import('./lib/accountData')
+        saveLocalAccountData({ transactions, budget: value, categoryBudgets: categoryBudgetLimits })
+      } catch (error) {
+        console.error('Could not save monthly budget in this browser.', error)
+        notify(`Couldn’t save your monthly budget: ${error instanceof Error ? error.message : 'Please try again.'}`)
+        return
+      }
       setBudget(value)
       setBudgetModalOpen(false)
-      notify('Demo monthly budget updated.')
+      notify('Monthly budget updated.')
       return
     }
-    if (!supabase || !account) return
-    const { error } = await supabase.from('user_budgets').upsert({
-      user_id: account.id,
-      monthly_budget: value,
-      category_budgets: categoryBudgetLimits,
-      legacy_imported_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    if (error) {
+    if (!account) return
+    try {
+      const database = await getDatabase()
+      if (!database) throw new Error('Firebase is not configured.')
+      const { saveAccountBudget } = await import('./lib/accountData')
+      await saveAccountBudget(database, account.id, value, categoryBudgetLimits)
+    } catch (error) {
       console.error('Could not save monthly budget.', error)
-      notify(`Couldn’t save your monthly budget: ${error.message}`)
+      notify(`Couldn’t save your monthly budget: ${error instanceof Error ? error.message : 'Please try again.'}`)
       return
     }
     setBudget(value)
@@ -416,92 +447,32 @@ function App() {
     document.getElementById('budgets')?.scrollIntoView({ behavior: 'smooth' })
     setSidebarOpen(false)
   }
-  const signIn = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const email = loginEmail.trim()
-    if (!supabase) {
-      setLoginError('Sign-in is unavailable until Supabase is configured for this deployment.')
-      return
-    }
-    if (!email || !loginPassword) {
-      setLoginError('Enter your email and password to continue.')
-      return
-    }
-    if (authMode === 'sign-up' && loginPassword.length < 8) {
-      setLoginError('For a new account, use a password with at least 8 characters.')
-      return
-    }
-    setLoginBusy(true)
-    setLoginError('')
-    setLoginSuccess('')
-    try {
-      if (authMode === 'sign-up') {
-        const displayName = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password: loginPassword,
-          options: { data: { display_name: displayName || 'Friend' } },
-        })
-        if (error) throw error
-        if (data.session) {
-          setAccount(accountFromUser(data.session.user))
-        } else {
-          setLoginSuccess('Account created. Check your email to confirm it, then sign in.')
-          setAuthMode('sign-in')
-          setLoginPassword('')
-        }
-      } else {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password: loginPassword })
-        if (error) throw error
-        setAccount(accountFromUser(data.user))
-        setLoginPassword('')
-      }
-    } catch (error) {
-      console.error('Authentication failed.', error)
-      setLoginError(error instanceof Error ? error.message : 'Could not sign in. Please try again.')
-    } finally {
-      setLoginBusy(false)
-    }
-  }
-  const signOut = async () => {
-    if (demoMode) {
-      setDemoMode(false)
-      setTransactions([])
-      setBudget(60000)
-      setCategoryBudgetLimits(createDefaultCategoryBudgets())
-      setAccountMenuOpen(false)
-      return
-    }
-    if (!supabase) return
-    try {
-      const { error } = await supabase.auth.signOut()
-      if (error) throw error
-      setAccount(null)
-    } catch (error) {
-      console.error('Could not sign out.', error)
-      notify(error instanceof Error ? `Could not sign out: ${error.message}` : 'Could not sign out.')
-    }
-  }
   const changeCategoryBudget = async (category: Category, value: number) => {
     if (!Number.isFinite(value) || value <= 0) return
     const next = { ...categoryBudgetLimits, [category]: value }
-    if (demoMode) {
+    if (localMode) {
+      try {
+        const { saveLocalAccountData } = await import('./lib/accountData')
+        saveLocalAccountData({ transactions, budget, categoryBudgets: next })
+      } catch (error) {
+        console.error(`Could not save ${category} budget in this browser.`, error)
+        notify(`Couldn’t save ${category} budget: ${error instanceof Error ? error.message : 'Please try again.'}`)
+        return
+      }
       setCategoryBudgetLimits(next)
       setEditingCategory(null)
-      notify(`${category} demo budget updated.`)
+      notify(`${category} budget updated.`)
       return
     }
-    if (!supabase || !account) return
-    const { error } = await supabase.from('user_budgets').upsert({
-      user_id: account.id,
-      monthly_budget: budget,
-      category_budgets: next,
-      legacy_imported_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    if (error) {
+    if (!account) return
+    try {
+      const database = await getDatabase()
+      if (!database) throw new Error('Firebase is not configured.')
+      const { saveAccountBudget } = await import('./lib/accountData')
+      await saveAccountBudget(database, account.id, budget, next)
+    } catch (error) {
       console.error('Could not save category budget.', error)
-      notify(`Couldn’t save ${category} budget: ${error.message}`)
+      notify(`Couldn’t save ${category} budget: ${error instanceof Error ? error.message : 'Please try again.'}`)
       return
     }
     setCategoryBudgetLimits(next)
@@ -521,52 +492,8 @@ function App() {
     )
   }
 
-  if (!authReady || (account && !accountDataReady)) {
-    return <main className="intro-screen" aria-live="polite"><div className="intro-brand"><img src="/logo.png" alt="Expensive Tracker" /><span>{authReady ? 'Loading your private money space…' : 'Connecting your secure account…'}</span><i className="intro-progress" /></div></main>
-  }
-
-  if (account && accountDataError) {
-    return <main className="login-screen" onPointerDownCapture={touchFeedback}><section className="login-card" role="alert">
-      <div className="login-brand"><img src="/logo.png" alt="Expensive Tracker logo" /><p className="login-eyebrow">Your data stays private</p><h1>Couldn’t load your dashboard</h1><p className="login-subtitle">{accountDataError}</p></div>
-      <button type="button" className="retry-button" onClick={() => setAccountDataReload((value) => value + 1)}>Try again</button>
-      <button type="button" className="login-switch" onClick={signOut}>Sign out</button>
-    </section></main>
-  }
-
-  if (!account && !demoMode) {
-    return (
-      <main className="login-screen" onPointerDownCapture={touchFeedback}>
-        <div className="login-card">
-          <div className="login-brand">
-            <img src="/logo.png" alt="Expensive Tracker logo" />
-            <p className="login-eyebrow">A calmer way to spend</p>
-            <h1>Welcome back</h1>
-            <p className="login-subtitle">A little clarity can change your whole month.</p>
-          </div>
-          {!supabase && <div role="alert" className="backend-notice">
-            {import.meta.env.DEV
-              ? 'Secure sign-in needs Supabase. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.local (VITE_SUPABASE_ANON_KEY is also supported), run supabase/schema.sql in the Supabase SQL Editor, then restart the dev server.'
-              : 'Secure sign-in is not configured for this deployment. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in Vercel Project Settings → Environment Variables (VITE_SUPABASE_ANON_KEY is also supported), run supabase/schema.sql in the Supabase SQL Editor, then redeploy.'}
-          </div>}
-          <form onSubmit={signIn} className="login-form">
-            <label>Email address<input type="email" autoComplete="email" value={loginEmail} onChange={(event) => { setLoginEmail(event.target.value); setLoginError('') }} placeholder="you@example.com" required disabled={!supabase || loginBusy} /></label>
-            <label>Password<input type="password" autoComplete={authMode === 'sign-up' ? 'new-password' : 'current-password'} value={loginPassword} onChange={(event) => { setLoginPassword(event.target.value); setLoginError('') }} placeholder={authMode === 'sign-up' ? 'At least 8 characters' : 'Your password'} required disabled={!supabase || loginBusy} /></label>
-            {loginError && <p role="alert" className="login-error">{loginError}</p>}
-            {loginSuccess && <p role="status" className="login-success">{loginSuccess}</p>}
-            <button type="submit" disabled={!supabase || loginBusy}>{loginBusy ? 'Please wait…' : authMode === 'sign-up' ? 'Create your private account' : 'Sign in securely'} <ArrowRight size={17} /></button>
-          </form>
-          <button type="button" className="login-switch" disabled={!supabase || loginBusy} onClick={() => { setAuthMode((mode) => mode === 'sign-in' ? 'sign-up' : 'sign-in'); setLoginError(''); setLoginSuccess('') }}>
-            {authMode === 'sign-in' ? 'New here? Create an account' : 'Already have an account? Sign in'}
-          </button>
-          {!supabase && <button type="button" className="login-switch" onClick={startDemo}>Preview the dashboard with sample data</button>}
-          <p className="login-note">{supabase
-            ? 'Your account is protected by Supabase Auth. Expenses and budgets are private to your account and sync across your devices.'
-            : 'Secure sign-in and private cross-device sync are available after Supabase is configured.'}</p>
-        </div>
-        <div className="login-orbit login-orbit-one" />
-        <div className="login-orbit login-orbit-two" />
-      </main>
-    )
+  if (!authReady || !accountDataReady) {
+    return <main className="intro-screen" aria-live="polite"><div className="intro-brand"><img src="/logo.png" alt="Expensive Tracker" /><span>Getting your money space ready…</span><i className="intro-progress" /></div></main>
   }
 
   return (
@@ -601,7 +528,6 @@ function App() {
           <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-amber-200 to-rose-300 text-xs font-semibold text-slate-800">{displayAccount.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
           <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{displayAccount.name}</span><span className="block truncate text-[10px] text-[var(--muted)]">{displayAccount.email}</span></span>
           <button title="Adjust monthly budget" aria-label="Adjust monthly budget" onClick={() => setBudgetModalOpen(true)} className="text-[var(--muted)] hover:text-[var(--text)]"><Settings2 size={17} /></button>
-          <button title={demoMode ? 'Exit demo' : 'Sign out'} aria-label={demoMode ? 'Exit demo' : 'Sign out'} onClick={signOut} className="text-[var(--muted)] hover:text-[var(--text)]"><X size={16} /></button>
         </div>
       </aside>
       {sidebarOpen && <button aria-label="Close navigation" className="fixed inset-0 z-20 hidden bg-black/50 max-lg:block" onClick={() => setSidebarOpen(false)} />}
@@ -631,13 +557,13 @@ function App() {
                 <p className="mb-1 truncate px-2 pt-1 text-xs font-semibold">{displayAccount.name}</p>
                 <p className="mb-3 truncate px-2 text-[10px] text-[var(--muted)]">{displayAccount.email}</p>
                 <button type="button" onClick={() => { setBudgetModalOpen(true); setAccountMenuOpen(false) }} className="account-menu-action"><Settings2 size={15} /> Adjust monthly budget</button>
-                <button type="button" onClick={signOut} className="account-menu-action"><X size={15} /> {demoMode ? 'Exit demo' : 'Sign out'}</button>
               </div>}
             </div>
           </div>
         </header>
 
-        {demoMode && <div role="status" className="mx-auto mt-4 max-w-[1410px] rounded-xl border border-amber-300/20 bg-amber-200/5 px-4 py-3 text-xs text-amber-100 max-md:mx-5 max-sm:mx-4">Local demo: sample data and changes stay in this tab only; nothing is saved or synced. Configure Supabase for real accounts.</div>}
+        {localMode && <div role={authError ? 'alert' : 'status'} className="mx-auto mt-4 max-w-[1410px] rounded-xl border border-amber-300/20 bg-amber-200/5 px-4 py-3 text-xs text-amber-100 max-md:mx-5 max-sm:mx-4">{authError ? `Firebase anonymous sign-in failed: ${authError}. Your changes are saved only in this browser.` : 'Firebase is not configured. Your changes are saved only in this browser until Firebase is set up.'}</div>}
+        {accountDataError && <div role="alert" className="mx-auto mt-4 flex max-w-[1410px] items-center justify-between gap-4 rounded-xl border border-rose-300/20 bg-rose-200/5 px-4 py-3 text-xs text-rose-100 max-md:mx-5 max-sm:mx-4"><span>Couldn’t load your saved data: {accountDataError}</span><button type="button" onClick={() => setAccountDataReload((value) => value + 1)} className="shrink-0 underline">Try again</button></div>}
         <div className="mx-auto max-w-[1480px] px-9 pb-10 pt-8 max-md:px-5 max-sm:px-4">
           <section className="welcome-hero mb-7 flex items-end justify-between gap-5 max-sm:mb-5 max-sm:block">
             <div className="relative z-10">
@@ -756,7 +682,7 @@ function App() {
             </div>
             <div className="flex items-center justify-between border-t border-[var(--line)] px-5 py-3 text-[9px] text-[var(--muted)]"><span>Just your expenses, never a judgment.</span><span>{filteredTransactions.length} {filteredTransactions.length === 1 ? 'entry' : 'entries'}</span></div>
           </section>
-          <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" />{demoMode ? 'Local demo · not saved or synced' : 'Private to your account · syncs across devices'}</span></footer>
+          <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" />{localMode ? 'Saved in this browser · not synced' : 'Anonymous Firebase account · this device only'}</span></footer>
         </div>
       </main>
 

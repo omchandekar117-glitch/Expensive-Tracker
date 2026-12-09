@@ -4,33 +4,35 @@ Expensive Tracker is a private expense tracker with account-based sync, monthly 
 
 ## Stack
 
-React, TypeScript, Vite, Tailwind CSS, Lucide, Recharts, Supabase Auth, and Supabase Postgres.
+React, TypeScript, Vite, Tailwind CSS, Lucide, Recharts, Firebase Authentication, and Cloud Firestore.
 
-## Local setup
+## Firebase setup
 
-1. Create a Supabase project.
-2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor. It creates the tables and row-level security policies that restrict each account to its own data.
-3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from the Supabase project settings. `VITE_SUPABASE_ANON_KEY` remains supported for existing setups.
-4. Install dependencies and start the app:
+1. Create a Firebase project and register a Web app in the Firebase console.
+2. In **Authentication → Sign-in method**, enable **Anonymous**.
+3. Create a Cloud Firestore database.
+4. Publish the rules from [`firestore.rules`](./firestore.rules) in **Firestore Database → Rules**. The rules restrict each user's transactions and budget document to that authenticated user.
+5. Copy `.env.example` to `.env.local` and fill in the Web app config from **Project settings → General → Your apps**. `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` are required; the storage bucket and messaging sender ID are optional for this app.
+6. Add your production hostname (for example, `expensivetracker.vercel.app`) to **Authentication → Settings → Authorized domains**.
+7. Install dependencies and start the app:
 
    ```bash
    npm install
    npm run dev
    ```
 
-The app also supports creating accounts. If Supabase email confirmation is enabled, users must confirm their email before signing in. The first successful sign-in imports that browser's saved expenses and budgets once; server records remain scoped to the signed-in user.
+The tracker opens directly without a login form and creates an anonymous Firebase session automatically. Expenses and budgets are stored below that session's `users/{uid}` path and guarded by `firestore.rules`. Anonymous sessions are tied to the current browser/device and cannot be used to recover data on another device. Firebase Web app configuration is public client configuration; Firestore Security Rules, not a hidden client key, enforce data access.
 
-If Supabase is not configured, the login form stays disabled and offers a local demo preview. Demo data and edits are temporary to the open tab and are not saved, synced, or tied to an account.
+On the first anonymous session, saved browser transactions and budgets are imported once. This import reads browser-local data only; existing records stored in a Supabase project are not migrated automatically.
+
+If Firebase is not configured or anonymous authentication is unavailable, the dashboard still opens and saves changes in the current browser only. Those local records can be imported when Firebase is configured later.
 
 ## Deploy to Vercel
 
 1. Push this project to a Git provider and import it into Vercel.
 2. Use `npm run build` as the build command and `dist` as the output directory.
-3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as Vercel environment variables for the deployments you use. Existing deployments may use `VITE_SUPABASE_ANON_KEY` instead.
-4. In Supabase Auth settings, set the production Site URL and add the Vercel production URL to the allowed redirect URLs.
-5. Redeploy after setting environment variables.
-
-Only the Supabase project URL and publishable/anon key belong in the frontend. Never add a Supabase `service_role` key to Vercel frontend variables or source control. Database access is protected by the row-level security policies in the schema.
+3. Add the required `VITE_FIREBASE_*` configuration variables from `.env.example` to Vercel Project Settings → Environment Variables for the deployments you use.
+4. Redeploy after setting environment variables.
 
 ## Production build
 
