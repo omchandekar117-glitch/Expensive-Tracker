@@ -48,6 +48,26 @@ const isoDate = (date: Date) => {
   const adjusted = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
   return adjusted.toISOString().slice(0, 10)
 }
+function createDemoTransactions(): Transaction[] {
+  const today = new Date()
+  const dateInCurrentMonth = (daysAgo: number) => isoDate(new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    Math.max(1, today.getDate() - daysAgo),
+  ))
+  return [
+    { id: 'demo-coffee', title: 'Coffee with a friend', amount: 420, category: 'Food', paymentMethod: 'UPI', date: dateInCurrentMonth(0) },
+    { id: 'demo-metro', title: 'Metro recharge', amount: 650, category: 'Transport', paymentMethod: 'UPI', date: dateInCurrentMonth(1) },
+    { id: 'demo-groceries', title: 'Weekly groceries', amount: 2380, category: 'Food', paymentMethod: 'Card', date: dateInCurrentMonth(2) },
+    { id: 'demo-streaming', title: 'Streaming subscription', amount: 499, category: 'Entertainment', paymentMethod: 'Card', date: dateInCurrentMonth(4) },
+    { id: 'demo-electricity', title: 'Electricity bill', amount: 1850, category: 'Bills', paymentMethod: 'UPI', date: dateInCurrentMonth(6) },
+  ]
+}
+function createDefaultCategoryBudgets(): Record<Category, number> {
+  const budgets = {} as Record<Category, number>
+  categories.forEach((category) => { budgets[category] = categoryInfo[category].budget })
+  return budgets
+}
 const prettyDate = (value: string) => new Intl.DateTimeFormat('en-IN', {
   day: 'numeric', month: 'short',
 }).format(new Date(`${value}T12:00:00`))
@@ -118,6 +138,7 @@ function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [introComplete, setIntroComplete] = useState(false)
   const [account, setAccount] = useState<Account | null>(null)
+  const [demoMode, setDemoMode] = useState(false)
   const [authReady, setAuthReady] = useState(false)
   const [authMode, setAuthMode] = useState<'sign-in' | 'sign-up'>('sign-in')
   const [loginBusy, setLoginBusy] = useState(false)
@@ -193,6 +214,10 @@ function App() {
     }
   }, [])
   useEffect(() => {
+    if (demoMode) {
+      setAccountDataReady(true)
+      return
+    }
     if (!account || !supabase) {
       setAccountDataReady(true)
       setTransactions([])
@@ -215,7 +240,7 @@ function App() {
       setAccountDataReady(true)
     })
     return () => { active = false }
-  }, [account?.id, accountDataReload])
+  }, [account?.id, accountDataReload, demoMode])
 
   const currentMonthTransactions = useMemo(() => {
     const now = new Date()
@@ -232,6 +257,7 @@ function App() {
   const greetingHour = now.getHours()
   const greeting = greetingHour < 12 ? 'Good morning' : greetingHour < 17 ? 'Good afternoon' : 'Good evening'
   const firstName = account?.name.split(/\s+/)[0] || 'friend'
+  const displayAccount = account ?? { name: 'Local demo', email: 'Not saved or synced' }
 
   const categoryData = useMemo(() => categories.map((category) => ({
     name: category,
@@ -265,9 +291,25 @@ function App() {
     setToast(message)
     window.setTimeout(() => setToast(''), 2800)
   }
+  const startDemo = () => {
+    setTransactions(createDemoTransactions())
+    setBudget(60000)
+    setCategoryBudgetLimits(createDefaultCategoryBudgets())
+    setDemoMode(true)
+    setLoginError('')
+    notify('Demo opened. Your changes won’t be saved.')
+  }
   const addTransaction = async (values: Omit<Transaction, 'id'>) => {
-    if (!supabase || !account) return
     const transaction = { ...values, id: crypto.randomUUID() }
+    if (demoMode) {
+      setTransactions((current) => [transaction, ...current])
+      setModalOpen(false)
+      setQuickText('')
+      setQuickError('')
+      notify('Expense added to this demo.')
+      return
+    }
+    if (!supabase || !account) return
     const { error } = await supabase.from('transactions').insert({
       id: transaction.id,
       user_id: account.id,
@@ -303,6 +345,11 @@ function App() {
     document.getElementById('quick-add')?.focus()
   }
   const deleteTransaction = async (id: string) => {
+    if (demoMode) {
+      setTransactions((current) => current.filter((item) => item.id !== id))
+      notify('Expense removed from this demo.')
+      return
+    }
     if (!supabase || !account) return
     const { error } = await supabase.from('transactions').delete().eq('id', id).eq('user_id', account.id)
     if (error) {
@@ -328,6 +375,12 @@ function App() {
   }
   const changeBudget = async (value: number) => {
     if (!Number.isFinite(value) || value <= 0) return
+    if (demoMode) {
+      setBudget(value)
+      setBudgetModalOpen(false)
+      notify('Demo monthly budget updated.')
+      return
+    }
     if (!supabase || !account) return
     const { error } = await supabase.from('user_budgets').upsert({
       user_id: account.id,
@@ -411,6 +464,14 @@ function App() {
     }
   }
   const signOut = async () => {
+    if (demoMode) {
+      setDemoMode(false)
+      setTransactions([])
+      setBudget(60000)
+      setCategoryBudgetLimits(createDefaultCategoryBudgets())
+      setAccountMenuOpen(false)
+      return
+    }
     if (!supabase) return
     try {
       const { error } = await supabase.auth.signOut()
@@ -423,8 +484,14 @@ function App() {
   }
   const changeCategoryBudget = async (category: Category, value: number) => {
     if (!Number.isFinite(value) || value <= 0) return
-    if (!supabase || !account) return
     const next = { ...categoryBudgetLimits, [category]: value }
+    if (demoMode) {
+      setCategoryBudgetLimits(next)
+      setEditingCategory(null)
+      notify(`${category} demo budget updated.`)
+      return
+    }
+    if (!supabase || !account) return
     const { error } = await supabase.from('user_budgets').upsert({
       user_id: account.id,
       monthly_budget: budget,
@@ -466,7 +533,7 @@ function App() {
     </section></main>
   }
 
-  if (!account) {
+  if (!account && !demoMode) {
     return (
       <main className="login-screen" onPointerDownCapture={touchFeedback}>
         <div className="login-card">
@@ -491,7 +558,10 @@ function App() {
           <button type="button" className="login-switch" disabled={!supabase || loginBusy} onClick={() => { setAuthMode((mode) => mode === 'sign-in' ? 'sign-up' : 'sign-in'); setLoginError(''); setLoginSuccess('') }}>
             {authMode === 'sign-in' ? 'New here? Create an account' : 'Already have an account? Sign in'}
           </button>
-          <p className="login-note">Your account is protected by Supabase Auth. Expenses and budgets are private to your account and sync across your devices.</p>
+          {!supabase && <button type="button" className="login-switch" onClick={startDemo}>Preview the dashboard with sample data</button>}
+          <p className="login-note">{supabase
+            ? 'Your account is protected by Supabase Auth. Expenses and budgets are private to your account and sync across your devices.'
+            : 'Secure sign-in and private cross-device sync are available after Supabase is configured.'}</p>
         </div>
         <div className="login-orbit login-orbit-one" />
         <div className="login-orbit login-orbit-two" />
@@ -528,10 +598,10 @@ function App() {
           <CircleHelp size={17} />Need a hand?
         </button>
         <div className="mt-2 flex items-center gap-3 border-t border-[var(--line)] px-2 pt-4">
-          <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-amber-200 to-rose-300 text-xs font-semibold text-slate-800">{account.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
-          <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{account.name}</span><span className="block truncate text-[10px] text-[var(--muted)]">{account.email}</span></span>
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-amber-200 to-rose-300 text-xs font-semibold text-slate-800">{displayAccount.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
+          <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{displayAccount.name}</span><span className="block truncate text-[10px] text-[var(--muted)]">{displayAccount.email}</span></span>
           <button title="Adjust monthly budget" aria-label="Adjust monthly budget" onClick={() => setBudgetModalOpen(true)} className="text-[var(--muted)] hover:text-[var(--text)]"><Settings2 size={17} /></button>
-          <button title="Sign out" aria-label="Sign out" onClick={signOut} className="text-[var(--muted)] hover:text-[var(--text)]"><X size={16} /></button>
+          <button title={demoMode ? 'Exit demo' : 'Sign out'} aria-label={demoMode ? 'Exit demo' : 'Sign out'} onClick={signOut} className="text-[var(--muted)] hover:text-[var(--text)]"><X size={16} /></button>
         </div>
       </aside>
       {sidebarOpen && <button aria-label="Close navigation" className="fixed inset-0 z-20 hidden bg-black/50 max-lg:block" onClick={() => setSidebarOpen(false)} />}
@@ -556,17 +626,18 @@ function App() {
               </div>}
             </div>
             <div className="relative">
-              <button type="button" aria-label="Open account menu" aria-expanded={accountMenuOpen} aria-controls="account-menu" onClick={() => setAccountMenuOpen((open) => !open)} className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-violet-400 to-cyan-300 text-[11px] font-semibold text-slate-900 transition hover:scale-105">{account.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</button>
+              <button type="button" aria-label="Open account menu" aria-expanded={accountMenuOpen} aria-controls="account-menu" onClick={() => setAccountMenuOpen((open) => !open)} className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-violet-400 to-cyan-300 text-[11px] font-semibold text-slate-900 transition hover:scale-105">{displayAccount.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</button>
               {accountMenuOpen && <div id="account-menu" className="notification-panel absolute right-0 top-full z-50 mt-3 w-64 rounded-2xl p-3 shadow-2xl">
-                <p className="mb-1 truncate px-2 pt-1 text-xs font-semibold">{account.name}</p>
-                <p className="mb-3 truncate px-2 text-[10px] text-[var(--muted)]">{account.email}</p>
+                <p className="mb-1 truncate px-2 pt-1 text-xs font-semibold">{displayAccount.name}</p>
+                <p className="mb-3 truncate px-2 text-[10px] text-[var(--muted)]">{displayAccount.email}</p>
                 <button type="button" onClick={() => { setBudgetModalOpen(true); setAccountMenuOpen(false) }} className="account-menu-action"><Settings2 size={15} /> Adjust monthly budget</button>
-                <button type="button" onClick={signOut} className="account-menu-action"><X size={15} /> Sign out</button>
+                <button type="button" onClick={signOut} className="account-menu-action"><X size={15} /> {demoMode ? 'Exit demo' : 'Sign out'}</button>
               </div>}
             </div>
           </div>
         </header>
 
+        {demoMode && <div role="status" className="mx-auto mt-4 max-w-[1410px] rounded-xl border border-amber-300/20 bg-amber-200/5 px-4 py-3 text-xs text-amber-100 max-md:mx-5 max-sm:mx-4">Local demo: sample data and changes stay in this tab only; nothing is saved or synced. Configure Supabase for real accounts.</div>}
         <div className="mx-auto max-w-[1480px] px-9 pb-10 pt-8 max-md:px-5 max-sm:px-4">
           <section className="welcome-hero mb-7 flex items-end justify-between gap-5 max-sm:mb-5 max-sm:block">
             <div className="relative z-10">
@@ -685,7 +756,7 @@ function App() {
             </div>
             <div className="flex items-center justify-between border-t border-[var(--line)] px-5 py-3 text-[9px] text-[var(--muted)]"><span>Just your expenses, never a judgment.</span><span>{filteredTransactions.length} {filteredTransactions.length === 1 ? 'entry' : 'entries'}</span></div>
           </section>
-          <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" /> Private to your account · syncs across devices</span></footer>
+          <footer className="mt-6 flex items-center justify-between gap-3 px-1 text-[9px] text-[var(--muted)] max-sm:flex-col max-sm:items-start"><span>Made for real life, not perfect budgets.</span><span className="flex items-center gap-1.5"><Check size={12} className="text-emerald-400" />{demoMode ? 'Local demo · not saved or synced' : 'Private to your account · syncs across devices'}</span></footer>
         </div>
       </main>
 
